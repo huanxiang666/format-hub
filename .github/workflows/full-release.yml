@@ -53,6 +53,8 @@ jobs:
       - name: Verify runner Cairo runtime
         if: runner.os == 'macOS'
         run: |
+          export DYLD_LIBRARY_PATH="$(brew --prefix cairo)/lib:${DYLD_LIBRARY_PATH:-}"
+          export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix cairo)/lib:${DYLD_FALLBACK_LIBRARY_PATH:-}"
           brew list --versions cairo || true
           python - <<'PY'
           import ctypes.util,subprocess
