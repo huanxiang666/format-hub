@@ -1,4 +1,5 @@
 """Native DWG converter crashes/timeouts fail the child job cleanly."""
+import os
 import subprocess
 import signal
 
@@ -6,11 +7,12 @@ import pytest
 from app import engines
 
 
-_CRASH_CODES=[(-getattr(signal,name),'原生崩溃') for name in ('SIGSEGV','SIGABRT','SIGBUS') if hasattr(signal,name)]
+_CRASH_CODES=[(-getattr(signal,name),'原生崩溃') for name in ('SIGSEGV','SIGABRT','SIGBUS') if os.name=='posix' and hasattr(signal,name)]
 _CRASH_CODES.append((9,'退出码 9'))
 
 
 @pytest.mark.parametrize('returncode,phrase',_CRASH_CODES)
+@pytest.mark.skipif(os.name!='posix',reason='native signal return codes are POSIX-specific')
 def test_dwg_converter_nonzero_is_actionable_without_publishing_output(monkeypatch,tmp_path,returncode,phrase):
     target=tmp_path/'partial.dxf';target.write_bytes(b'incomplete')
     def run(*args,**kwargs):
