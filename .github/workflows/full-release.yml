@@ -95,7 +95,9 @@ jobs:
         run: python -m unittest discover -s packaging -p test_*.py -v
       - name: Test runtime settings, scheduling and engine contracts on macOS
         if: runner.os == 'macOS'
-        run: python -m pytest tests/test_settings.py tests/test_media_threads.py tests/test_release_runtime.py tests/test_cad_png.py tests/test_dwg_failures.py tests/test_storage_scan_cache.py -q
+        run: |
+          export DYLD_LIBRARY_PATH="$(brew --prefix cairo)/lib:${DYLD_LIBRARY_PATH:-}"
+          python -m pytest tests/test_settings.py tests/test_media_threads.py tests/test_release_runtime.py tests/test_cad_png.py tests/test_dwg_failures.py tests/test_storage_scan_cache.py -q
       - name: Test portable runtime contracts on Windows
         if: runner.os == 'Windows'
         shell: pwsh
