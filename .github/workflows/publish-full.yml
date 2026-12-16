@@ -78,7 +78,7 @@ jobs:
               assert any(c.get('settings_hot_updated') and c.get('values')=={'workers':4,'timeout_seconds':1800,'cad_timeout_seconds':7200,'media_threads':4} for c in data['checks'])
               assert any(c.get('settings_persisted_after_restart') for c in data['checks'])
               assert any(c.get('cad_separate_jobs')==2 and c.get('timeout_seconds')==[7200,7200] and c.get('snapshot_after_settings_change') for c in data['checks'])
-               assert any(c.get('operation')=='cad_png_convert' and c.get('state')=='succeeded' and c.get('bytes')>0 for c in data['checks'])
+              assert any(c.get('operation')=='cad_png_convert' and c.get('state')=='succeeded' and c.get('bytes')>0 for c in data['checks'])
               operations={c.get('operation'):c for c in data['checks'] if 'operation' in c}
               for name in ['image_convert','svg_convert','cad_convert','cad_png_convert','office_convert','media_audio']:
                   assert operations[name]['state']=='succeeded' and operations[name]['bytes']>0
