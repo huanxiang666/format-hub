@@ -29,5 +29,5 @@ def test_dwg_converter_timeout_is_bounded_and_actionable(monkeypatch):
         assert kwargs['timeout']==1200
         raise subprocess.TimeoutExpired(args[0],1200)
     monkeypatch.setattr('app.processes.run_external',run)
-    with pytest.raises(ValueError,match='超过 1200 秒，已终止'):
+    with pytest.raises(ValueError,match='超过 CAD 单任务时限 1200 秒，已终止外部转换进程'):
         engines._run(['/tmp/dwg2dxf','input.dwg'],timeout=1200)

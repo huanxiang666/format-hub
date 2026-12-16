@@ -34,6 +34,7 @@ packaging/*published*.json
 packaging/*-dist/
 packaging/v140-final/
 packaging/v140-final2/
+packaging/v140-final3/
 runtime/LibreOffice.app/
 runtime/libreoffice/
 runtime/dwg/
