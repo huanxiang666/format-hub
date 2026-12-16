@@ -175,6 +175,8 @@ def test_cad_batch_snapshot_fonts_and_bad_middle_rollback(client, monkeypatch):
         assert spec['runtime']['timeout_seconds'] == job['timeout_seconds'] == 1800
         assert spec['runtime']['media_threads'] == 4
         assert len(list((s.DATA / 'jobs' / job['id'] / 'fonts').iterdir())) == 1
+    assert s.upload_inflight == 0
+    assert s.storage_used(force=True) >= sum(int(f['size']) for job in body['jobs'] for f in job['files']) + sum(p.stat().st_size for job in body['jobs'] for p in (s.DATA / 'jobs' / job['id'] / 'fonts').iterdir())
     before = {p.name for p in (s.DATA / 'jobs').iterdir()}
     result = client.post('/api/jobs', data={'operation': 'cad_convert', 'options': '{}'}, files=[
         ('files', ('first.dxf', b'x')), ('files', ('middle.exe', b'x')), ('files', ('last.dxf', b'x'))])

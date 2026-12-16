@@ -13,6 +13,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import signal
 import tarfile
 import time
 import subprocess
@@ -153,7 +154,7 @@ def catalog() -> list[dict]:
     add('media_convert','音视频格式转换','音视频','使用 FFmpeg 重新编码主音视频流；字幕与附件不自动保留。',MEDIA_INPUTS,media_targets,bool(_ffmpeg()),'未检测到 FFmpeg；安装 imageio-ffmpeg 或设置 FFMPEG',[target(media_targets,'mp4'),_field('crf','视频 CRF（越小质量越高）','number',23,0,51),_field('audio_bitrate','音频码率 kbps','number',192,32,512)])
     add('media_audio','提取/转换音频','音视频','提取第一条音轨并转换；无音轨会返回明确错误。',MEDIA_INPUTS,['mp3','wav','flac','ogg','m4a','aac','opus'],bool(_ffmpeg()),'未检测到 FFmpeg；安装 imageio-ffmpeg 或设置 FFMPEG',[target(['mp3','wav','flac','ogg','m4a','aac','opus'],'mp3'),_field('audio_bitrate','码率 kbps','number',192,32,512)])
     cad_ok=_has('ezdxf') and pdf_ok
-    add('cad_convert','CAD 图纸转换','CAD','DXF 模型空间导出 SVG/PDF 或规范化 DXF；三维模型为二维投影。支持上传 TTF/TTC/OTF/SHX 字体，真实字体优先，缺失字体使用内置中文替代并提示复核。DWG 另需 DWG2DXF/ODA；当前 '+('已检测 DWG 转换器。' if _dwg() else '未检测 DWG 转换器，DXF 可用。'),['dxf','dwg'],['pdf','svg','dxf'],cad_ok,'缺少 ezdxf 或 PyMuPDF',[target(['pdf','svg','dxf'],'pdf'),_field('cad_quality','曲线精度','select','balanced',choices=['fast','balanced','high'],choice_labels={'fast':'快速','balanced':'均衡','high':'精细'})])
+    add('cad_convert','CAD 图纸转换','CAD','DXF 模型空间导出 PNG/SVG/PDF 或规范化 DXF；三维模型为二维投影。支持上传 TTF/TTC/OTF/SHX 字体，真实字体优先，缺失字体使用内置中文替代并提示复核。DWG 另需 DWG2DXF/ODA；当前 '+('已检测 DWG 转换器。' if _dwg() else '未检测 DWG 转换器，DXF 可用。'),['dxf','dwg'],['pdf','svg','png','dxf'],cad_ok,'缺少 ezdxf 或 PyMuPDF',[target(['pdf','svg','png','dxf'],'pdf'),_field('dpi','PNG 输出分辨率（A0建议150）','number',150,72,600),_field('cad_quality','曲线精度','select','balanced',choices=['fast','balanced','high'],choice_labels={'fast':'快速','balanced':'均衡','high':'精细'})])
     add('pdf_ofd','PDF 转图片型 OFD','OFD','逐页栅格化封装 OFD；保留页面尺寸，文字不再可搜索，不保留签名及表单。',['pdf'],['ofd'],pdf_ok,'缺少 PyMuPDF',[dpi,quality,password])
     add('ofd_pdf','图片型 OFD 转 PDF','OFD','仅图片型 OFD 的 ImageObject 内容；TextObject/PathObject/CompositeObject、模板、签名、复杂裁切会明确报错，避免内容丢失。',['ofd'],['pdf'],pdf_ok and pillow_ok and _has('defusedxml'),'缺少 PyMuPDF、Pillow 或 defusedxml')
     add('svg_convert','SVG 转图片/PDF','图片','仅处理自包含 SVG；外部链接、脚本、DOCTYPE 与实体一律报错。',['svg'],['png','pdf'],_has('cairosvg') and _has('defusedxml'),'缺少 CairoSVG 或 defusedxml',[target(['png','pdf'],'png'),_field('width','输出宽度 px（0=原尺寸）','number',0,0,12000)])
@@ -237,10 +238,17 @@ def _save_pdf(doc,path,**kwargs):
     doc.save(path,garbage=4,deflate=True,**kwargs)
 
 
-def _run(args,cwd=None):
+def _run(args,cwd=None,timeout=None):
     from app.processes import run_external
-    result=run_external([str(s) for s in args],cwd=cwd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,errors='replace')
+    try:
+        result=run_external([str(s) for s in args],cwd=cwd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,errors='replace',timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f'{Path(args[0]).name} 转换超过 {timeout} 秒，已终止；如需更长时间请调整 CAD 单任务时限') from exc
     if result.returncode:
+        if os.name == 'posix' and result.returncode < 0:
+            signum = -result.returncode
+            if signum in (signal.SIGSEGV, signal.SIGABRT, signal.SIGBUS):
+                raise ValueError(f'{Path(args[0]).name} 引擎发生原生崩溃（信号 {signum}），未生成可用文件；请使用 DXF 输入或联系管理员检查/更换 DWG 引擎')
         details=(result.stderr or result.stdout).strip()[-4000:]
         raise ValueError(f'{Path(args[0]).name} 转换失败（退出码 {result.returncode}）：{details}')
     return result
@@ -686,6 +694,11 @@ def _read_cad_document(path):
     return doc
 
 
+def _cad_svg_backend():
+    from ezdxf.addons.drawing import svg
+    return svg.SVGBackend()
+
+
 def _cad_pdf_backend(batch_size=1000):
     from ezdxf.addons.drawing import pymupdf
     class BatchedRenderBackend(pymupdf.PyMuPdfRenderBackend):
@@ -782,9 +795,11 @@ def _cad_configuration(quality):
 def _cad(files,out,options):
     import ezdxf
     from ezdxf.addons.drawing import Frontend,RenderContext,layout,svg,pymupdf,config
-    target=_target(options,['pdf','svg','dxf'],'pdf')
+    target=_target(options,['pdf','svg','png','dxf'],'pdf')
+    dpi=_num(options,'dpi',150,72,600,True) if target=='png' else None
     cfg=_cad_configuration(options.get('cad_quality','balanced'))
     outputs=[]
+    dwg_timeout=max(30,min(int(os.environ.get('FORMAT_HUB_TIMEOUT','3600')),86400))
     for src in files:
         with tempfile.TemporaryDirectory(prefix='format-hub-cad-') as tmp:
             dxf=src
@@ -796,13 +811,13 @@ def _cad(files,out,options):
                 if 'oda' in Path(converter).name.lower():
                     incoming=Path(tmp)/'in'; outgoing=Path(tmp)/'out'
                     incoming.mkdir(); outgoing.mkdir(); shutil.copyfile(src,incoming/src.name)
-                    _run([converter,incoming,outgoing,'ACAD2018','DXF','0','1'])
+                    _run([converter,incoming,outgoing,'ACAD2018','DXF','0','1'],timeout=dwg_timeout)
                     candidates=list(outgoing.rglob('*.dxf'))+list(outgoing.rglob('*.DXF'))
                     if len(candidates)!=1:
                         raise ValueError('ODA 未生成唯一 DXF 输出')
                     dxf=candidates[0]
                 else:
-                    _run([converter,'-o',dxf,src])
+                    _run([converter,'-o',dxf,src],timeout=dwg_timeout)
                 if not dxf.is_file():
                     raise ValueError('DWG 转换器未生成 DXF')
             doc=_read_cad_document(dxf)
@@ -813,7 +828,7 @@ def _cad(files,out,options):
                 msp=doc.modelspace()
                 if not len(msp):
                     raise ValueError('DXF 模型空间为空；请把图形放入模型空间后导出')
-                backend=svg.SVGBackend() if target=='svg' else _cad_pdf_backend()
+                backend=_cad_svg_backend() if target in {'svg','png'} else _cad_pdf_backend()
                 from ezdxf.fonts import fonts
                 manager=_cad_fonts(doc,out,options)
                 previous=fonts.font_manager
@@ -837,6 +852,18 @@ def _cad(files,out,options):
                 page=layout.Page(0,0,layout.Units.mm,margins=layout.Margins.all(10))
                 if target=='svg':
                     p.write_text(backend.get_string(page),encoding='utf-8')
+                elif target=='png':
+                    svg_data=backend.get_string(page)
+                    dimensions=re.search(r"<svg[^>]*\bwidth=['\"]([0-9.]+)mm['\"][^>]*\bheight=['\"]([0-9.]+)mm['\"]",svg_data)
+                    if not dimensions:
+                        raise ValueError('CAD 矢量后端未提供毫米页面尺寸')
+                    page_width_mm,page_height_mm=map(float,dimensions.groups())
+                    width=round(page_width_mm*float(dpi)/25.4)
+                    height=round(page_height_mm*float(dpi)/25.4)
+                    if width<1 or height<1 or width*height>60_000_000:
+                        raise ValueError('CAD PNG 栅格化尺寸超出 6000 万像素预算，请降低 DPI 或选择 PDF/SVG')
+                    import cairosvg
+                    cairosvg.svg2png(bytestring=svg_data.encode('utf-8'),write_to=str(p),output_width=width,output_height=height)
                 else:
                     p.write_bytes(_fit_cad_pdf(backend.get_pdf_bytes(page)))
             outputs.append(p)

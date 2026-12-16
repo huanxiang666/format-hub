@@ -5,7 +5,7 @@ on:
       version:
         description: Application version (must match app.version.VERSION)
         required: true
-        default: '1.3.0'
+        default: '1.4.0'
         type: string
 permissions:
   contents: read
@@ -95,14 +95,14 @@ jobs:
         run: python -m unittest discover -s packaging -p test_*.py -v
       - name: Test runtime settings, scheduling and engine contracts on macOS
         if: runner.os == 'macOS'
-        run: python -m pytest tests/test_settings.py tests/test_media_threads.py tests/test_release_runtime.py -q
+        run: python -m pytest tests/test_settings.py tests/test_media_threads.py tests/test_release_runtime.py tests/test_cad_png.py tests/test_dwg_failures.py tests/test_storage_scan_cache.py -q
       - name: Test portable runtime contracts on Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $env:PATH = "$pwd/runtime/native;$env:PATH"
           # Windows chmod has no POSIX 0600 semantics; unprivileged symlinks are not portable.
-          python -m pytest tests/test_settings.py tests/test_media_threads.py tests/test_release_runtime.py -q -k "not test_loopback_no_extra_password_and_generated_token_mode and not test_revision_race_and_atomic_failure and not test_offline_ignores_host_engines_and_requires_private_files"
+          python -m pytest tests/test_settings.py tests/test_media_threads.py tests/test_release_runtime.py tests/test_cad_png.py tests/test_storage_scan_cache.py -q -k "not test_loopback_no_extra_password_and_generated_token_mode and not test_revision_race_and_atomic_failure and not test_offline_ignores_host_engines_and_requires_private_files"
           if ($LASTEXITCODE -ne 0) { throw 'Runtime contract tests failed' }
       - name: Build full Windows archive including Office
         if: runner.os == 'Windows'

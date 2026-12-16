@@ -237,7 +237,8 @@
   const isMultiple = (tool = state.selected) => tool?.id !== 'image_resize' && (['pdf_merge', 'cad_convert'].includes(tool?.id) || Boolean(tool?.multiple));
   const readableError = (error) => typeof error === 'string' ? error : error?.message || '文件读取失败，请检查文件后重试。';
   const optionLabels = { mode: '尺寸模式', background: '画布底色', quality: '图片质量（1–100，越高越清晰）', width: '目标宽度（像素，0 为按比例）', height: '目标高度（像素，0 为按比例）', rotate: '旋转角度（顺时针）', max_kb: '目标体积上限（KB，0 为不限）', dpi: '输出分辨率（DPI）', cad_quality: '图纸输出质量' };
-  const choiceLabels = { contain: '等比完整', cover: '居中裁剪铺满', stretch: '拉伸', white: '白色', red: '红色', blue: '蓝色', transparent: '透明', fast: '快速', balanced: '均衡', high: '高质量' };
+  const choiceLabels = { contain: '等比完整', cover: '居中裁剪铺满', stretch: '拉伸', white: '白色', red: '红色', blue: '蓝色', transparent: '透明', fast: '快速', balanced: '均衡', high: '高质量', png: 'PNG 点阵图', svg: 'SVG 矢量图', pdf: 'PDF 文档', dxf: 'DXF 图纸' };
+  const formatLabels = { png: 'PNG 点阵图', svg: 'SVG 矢量图', pdf: 'PDF 文档', dxf: 'DXF 图纸', webp: 'WebP 图片', jpg: 'JPEG 图片', jpeg: 'JPEG 图片', gif: 'GIF 动图', tiff: 'TIFF 图像', tar: 'TAR 归档', 'tar.gz': 'GZIP 压缩 TAR' };
   function toolOptions(tool) {
     const options = (tool.options || []).map((option) => ({ ...option }));
     const add = (option) => { if (!options.some((existing) => existing.name === option.name)) options.push(option); };
@@ -247,7 +248,10 @@
       const background = options.find((option) => option.name === 'background');
       if (background) background.choices = [...new Set([...(background.choices || []), 'transparent'])];
     }
-    if (tool.id === 'cad_convert') add({ name: 'cad_quality', type: 'select', default: 'balanced', choices: ['fast', 'balanced', 'high'] });
+    if (tool.id === 'cad_convert') {
+      add({ name: 'cad_quality', type: 'select', default: 'balanced', choices: ['fast', 'balanced', 'high'] });
+      add({ name: 'dpi', type: 'number', default: 150, min: 72, max: 600 });
+    }
     return options;
   }
   function draft() {
@@ -352,7 +356,7 @@
     const select = $('target-format');
     select.replaceChildren();
     for (const target of tool.targets || []) {
-      const option = node('option', '', target.toUpperCase());
+      const option = node('option', '', formatLabels[target] || target.toUpperCase());
       option.value = target;
       select.append(option);
     }

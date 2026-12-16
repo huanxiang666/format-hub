@@ -13,7 +13,7 @@ on:
       version:
         description: Application version (without v prefix)
         required: true
-        default: '1.3.0'
+        default: '1.4.0'
         type: string
 permissions:
   actions: read
@@ -79,7 +79,7 @@ jobs:
               assert any(c.get('settings_persisted_after_restart') for c in data['checks'])
               assert any(c.get('cad_separate_jobs')==2 and c.get('timeout_seconds')==[7200,7200] and c.get('snapshot_after_settings_change') for c in data['checks'])
               operations={c.get('operation'):c for c in data['checks'] if 'operation' in c}
-              for name in ['image_convert','svg_convert','cad_convert','office_convert','media_audio']:
+              for name in ['image_convert','svg_convert','cad_convert','cad_png_convert','office_convert','media_audio']:
                   assert operations[name]['state']=='succeeded' and operations[name]['bytes']>0
               archive, = root.rglob(data['archive']['name'])
               digest=hashlib.file_digest(archive.open('rb'),'sha256').hexdigest()

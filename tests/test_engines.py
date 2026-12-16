@@ -386,20 +386,26 @@ def test_cad_user_font_wins_and_internal_directory_bounded(tmp_path):
 
 
 def test_media_original_sample_worker_2gb(tmp_path):
-    import json,os,shutil,subprocess,sys
-    from app.engines import ROOT,_ffmpeg
-    source=ROOT/'data/jobs/632753bc1093b8df01871d1d6fe72594/input/001.mp4'
-    assert source.is_file(), '原视频验收样本缺失'
-    task=tmp_path/'video';(task/'input').mkdir(parents=True)
-    shutil.copyfile(source,task/'input/001.mp4')
+    import io,json,os,subprocess,sys,wave
+    from PIL import Image
+    from app.engines import _ffmpeg
+    # Keep this regression self-contained; user-upload job folders are routinely expired.
+    task=tmp_path/'video';(task/'input').mkdir(parents=True);(task/'output').mkdir()
+    frames=Image.new('RGB',(192,108),'#235f75')
+    image=io.BytesIO();frames.save(image,'PNG')
+    with wave.open(str(task/'input'/'tone.wav'),'wb') as stream:
+        stream.setnchannels(1);stream.setsampwidth(2);stream.setframerate(8000);stream.writeframes(b'\x01\x00'*8000)
+    source=task/'input'/'001.mp4'
+    fixture=subprocess.run([_ffmpeg(),'-hide_banner','-loglevel','error','-y','-loop','1','-framerate','12','-i','pipe:0','-i',str(task/'input'/'tone.wav'),'-t','1','-threads','2','-filter_threads','1','-filter_complex_threads','1','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac','-shortest',str(source)],input=image.getvalue(),capture_output=True,timeout=30)
+    assert fixture.returncode==0 and source.is_file() and source.stat().st_size>0,fixture.stderr.decode(errors='replace')
     (task/'spec.json').write_text(json.dumps({'operation':'media_convert','files':['001.mp4'],'options':{'target':'mov'}}),encoding='utf-8')
-    completed=subprocess.run([sys.executable,'-m','app.worker',str(task)],cwd=ROOT,env={**os.environ,'FORMAT_HUB_MEMORY_MB':'2048'},capture_output=True,timeout=120)
-    assert completed.returncode==0,completed.stderr.decode()
+    completed=subprocess.run([sys.executable,'-m','app.worker',str(task)],cwd=Path(__file__).resolve().parents[1],env={**os.environ,'FORMAT_HUB_MEMORY_MB':'2048','FORMAT_HUB_MEDIA_THREADS':'2'},capture_output=True,timeout=90)
+    assert completed.returncode==0,completed.stderr.decode(errors='replace')
     result=json.loads((task/'result.json').read_text(encoding='utf-8'))
     assert result['ok'] and len(result['outputs'])==1
     output=task/'output'/result['outputs'][0]
-    decoded=subprocess.run([_ffmpeg(),'-v','error','-threads','2','-i',str(output),'-f','null','-'],capture_output=True,timeout=120)
-    assert decoded.returncode==0,decoded.stderr.decode()
+    decoded=subprocess.run([_ffmpeg(),'-v','error','-threads','2','-i',str(output),'-f','null','-'],capture_output=True,timeout=40)
+    assert decoded.returncode==0,decoded.stderr.decode(errors='replace')
 
 
 def test_media_real_audio(tmp_path):

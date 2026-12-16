@@ -141,6 +141,7 @@ def main():
                     drawing = ezdxf.new('R2010'); drawing.modelspace().add_line((0, 0), (10, 10))
                     dxf = io.StringIO(); drawing.write(dxf)
                     samples.append(('cad_convert', 'sample.dxf', dxf.getvalue().encode('utf-8'), {'target': 'svg'}))
+                    samples.append(('cad_convert', 'sample-png.dxf', dxf.getvalue().encode('utf-8'), {'target': 'png', 'dpi': 150}))
                     if args.office:
                         from docx import Document
                         document = Document(); document.add_paragraph('Format Hub Office smoke 测试')
@@ -226,12 +227,21 @@ def main():
                         elif operation == 'office_convert':
                             assert result.content.startswith(b'%PDF')
                         elif operation == 'cad_convert':
-                            assert b'<svg' in result.content
+                            if job['outputs'][0]['name'].lower().endswith('.png'):
+                                rendered = Image.open(io.BytesIO(result.content))
+                                assert rendered.format == 'PNG' and rendered.width > 0 and rendered.height > 0
+                            else:
+                                assert b'<svg' in result.content
                             for cad_job in jobs:
                                 assert len(cad_job['files']) == 1 and cad_job['outputs'], cad_job
                                 output = client.get(cad_job['outputs'][0]['url'])
                                 output.raise_for_status()
-                                assert b'<svg' in output.content
+                                if cad_job['outputs'][0]['name'].lower().endswith('.png'):
+                                    rendered = Image.open(io.BytesIO(output.content))
+                                    assert rendered.format == 'PNG' and rendered.width > 0 and rendered.height > 0
+                                    report['checks'].append({'operation': 'cad_png_convert', 'state': cad_job['state'], 'bytes': len(output.content), 'timeout_seconds': cad_job['timeout_seconds']})
+                                else:
+                                    assert b'<svg' in output.content
                         report['checks'].append({'operation': operation, 'state': job['state'], 'bytes': len(result.content), 'timeout_seconds': job['timeout_seconds']})
                     stop_server(process)
                     process = subprocess.Popen([str(binary), *offline_flags, '--host', '127.0.0.1', '--port', str(port), '--data-dir', str(temporary / 'data')], cwd=temporary, env=env, stdout=stream, stderr=stream)

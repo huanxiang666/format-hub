@@ -124,6 +124,7 @@ def db():
 
 
 def initialize():
+    invalidate_storage_cache()
     DATA.mkdir(parents=True, exist_ok=True, mode=0o700)
     (DATA / 'jobs').mkdir(exist_ok=True, mode=0o700)
     with db() as c:
@@ -203,7 +204,17 @@ def terminate_process(proc):
         log.info('worker already exited pid=%s', proc.pid)
 
 
-def storage_used():
+_storage_lock = threading.Lock()
+_storage_cache = {'root': None, 'checked_at': 0.0, 'bytes': 0}
+STORAGE_SCAN_TTL = 2.0
+
+
+def invalidate_storage_cache():
+    with _storage_lock:
+        _storage_cache['checked_at'] = 0.0
+
+
+def _scan_storage_used():
     total = 0
     for path in (DATA / 'jobs').rglob('*'):
         try:
@@ -212,6 +223,63 @@ def storage_used():
         except FileNotFoundError:
             log.debug('file removed during quota scan')
     return total
+
+
+def storage_used(force=False):
+    root = DATA.resolve()
+    now = time.monotonic()
+    with _storage_lock:
+        if not force and _storage_cache['root'] == root and now - _storage_cache['checked_at'] < STORAGE_SCAN_TTL:
+            return _storage_cache['bytes']
+        total = _scan_storage_used()
+        _storage_cache.update(root=root, checked_at=time.monotonic(), bytes=total)
+        return total
+
+
+def reserve_upload_chunk(request, used_at_start, budget, chunk_size):
+    """Reserve against one disk snapshot plus all concurrently inflight uploads."""
+    global upload_inflight
+    with upload_inflight_lock:
+        if used_at_start + upload_inflight + chunk_size > budget:
+            return False
+        upload_inflight += chunk_size
+        request.state.upload_reserved += chunk_size
+        return True
+
+
+def commit_upload_reservation(request, budget):
+    """Atomically transfer this request's staged files from inflight to DATA usage."""
+    global upload_inflight
+    own = request.state.upload_reserved
+    with _storage_lock:
+        used = _scan_storage_used()
+        with upload_inflight_lock:
+            if used + upload_inflight - own > budget:
+                return False
+            upload_inflight = max(0, upload_inflight - own)
+            request.state.upload_reservation_committed = True
+            _storage_cache.update(root=DATA.resolve(), checked_at=time.monotonic(), bytes=used)
+            return True
+
+
+def release_upload_reservation(request):
+    global upload_inflight
+    if request.state.upload_reservation_committed:
+        return
+    with upload_inflight_lock:
+        upload_inflight = max(0, upload_inflight - request.state.upload_reserved)
+    request.state.upload_reservation_committed = True
+
+
+def storage_used_with_uploads(force=False):
+    used = storage_used(force=force)
+    with upload_inflight_lock:
+        return used + upload_inflight
+
+
+def _unlink_storage_archive(path):
+    path.unlink(missing_ok=True)
+    invalidate_storage_cache()
 
 
 def cleanup_ipc(directory):
@@ -223,6 +291,7 @@ def cleanup_ipc(directory):
 
 
 upload_inflight = 0
+upload_inflight_lock = threading.Lock()
 
 
 @asynccontextmanager
@@ -230,16 +299,22 @@ async def parse_upload(request):
     global upload_inflight
     size = 0
     budget = STORAGE_MB * 1024 * 1024
+    request.state.upload_reserved = 0
+    request.state.upload_reservation_committed = False
+    used_at_start = storage_used(force=True)
     async def limited_stream():
         nonlocal size
-        global upload_inflight
         async for chunk in request.stream():
-            size += len(chunk)
-            upload_inflight += len(chunk)
-            if size > MAX_MB * MAX_FILES * 1024 * 1024 + 1024 * 1024:
+            if not chunk:
+                continue
+            next_size = size + len(chunk)
+            if next_size > MAX_MB * MAX_FILES * 1024 * 1024 + 1024 * 1024:
                 raise MultiPartException('上传总容量超过限制')
-            current_used = storage_used()
-            if current_used + upload_inflight > budget or shutil.disk_usage(DATA).free < MIN_FREE_MB * 1024 * 1024:
+            # Atomically reserve each incoming chunk against a fresh global snapshot.
+            if not reserve_upload_chunk(request, used_at_start, budget, len(chunk)):
+                raise MultiPartException('转换空间不足，请删除已结束任务后重试')
+            size = next_size
+            if shutil.disk_usage(DATA).free < MIN_FREE_MB * 1024 * 1024:
                 raise MultiPartException('转换空间不足，请删除已结束任务后重试')
             yield chunk
     parser = LimitedMultipartParser(request.headers, limited_stream(), max_files=MAX_FILES + 20, max_fields=5, max_part_size=65536)
@@ -250,7 +325,8 @@ async def parse_upload(request):
     except MultiPartException as exc:
         raise Problem(413, 'upload_limit', str(exc)) from exc
     finally:
-        upload_inflight -= size
+        release_upload_reservation(request)
+        invalidate_storage_cache()
         if form is not None:
             await form.close()
 
@@ -320,7 +396,7 @@ async def worker():
                             terminate_process(proc)
                             await proc.wait()
                             raise ValueError(f'转换超过 {timeout_seconds} 秒，已停止；请拆小文件重试')
-                        if storage_used() > STORAGE_MB * 1024**2 or shutil.disk_usage(DATA).free < MIN_FREE_MB * 1024**2:
+                        if storage_used_with_uploads() > STORAGE_MB * 1024**2 or shutil.disk_usage(DATA).free < MIN_FREE_MB * 1024**2:
                             terminate_process(proc)
                             await proc.wait()
                             raise ValueError('转换磁盘预算不足，任务已停止；请删除旧任务或减小文件')
@@ -331,7 +407,7 @@ async def worker():
             result_file = directory / 'result.json'
             if not result_file.exists():
                 raise ValueError('转换引擎意外退出，请检查文件内容或更换转换方式')
-            if storage_used() > STORAGE_MB * 1024**2 or shutil.disk_usage(DATA).free < MIN_FREE_MB * 1024**2:
+            if storage_used_with_uploads(force=True) > STORAGE_MB * 1024**2 or shutil.disk_usage(DATA).free < MIN_FREE_MB * 1024**2:
                 raise ValueError('转换结果超过磁盘预算，请删除此任务并减小文件')
             result = json.loads(result_file.read_text(encoding='utf-8'))
             if proc.returncode != 0 or not result['ok']:
@@ -360,6 +436,7 @@ async def worker():
                 patch(job_id, state='failed', finished_at=time.time(), error=str(exc)[:500])
         finally:
             active.pop(job_id, None)
+            invalidate_storage_cache()
             try:
                 cleanup_ipc(DATA / 'jobs' / job_id)
             finally:
@@ -390,6 +467,7 @@ def remove_job_files(job_id):
     if path.exists():
         cleanup_ipc(path)
         shutil.rmtree(path)
+        invalidate_storage_cache()
 
 
 async def janitor():
@@ -689,6 +767,8 @@ async def inspect_pdf(request: Request):
                     while chunk := await upload.read(1024 * 1024):
                         stream.write(chunk)
                 metadata.append({'name': name, 'stored': stored})
+            if not commit_upload_reservation(request, budget=STORAGE_MB * 1024 * 1024):
+                raise Problem(413, 'storage_full', 'PDF 预览文件超过磁盘预算，请减少文件')
             (directory / 'spec.json').write_text(json.dumps({'operation':'__inspect_pdf','files':[f['stored'] for f in metadata],'file_metadata':metadata,'options':{'password':password}},ensure_ascii=False),encoding='utf-8')
         command = [sys.executable, '--worker'] if getattr(sys, 'frozen', False) else [sys.executable, '-m', 'app.worker']
         with (directory / 'worker.log').open('wb') as stream:
@@ -845,7 +925,7 @@ async def create_job(request: Request):
                         'options': options, 'runtime': runtime, 'batch_id': batch_id}
                 (target / 'spec.json').write_text(json.dumps(spec, ensure_ascii=False), encoding='utf-8')
                 child_files.append(selected)
-            if storage_used() > STORAGE_MB * 1024**2 or shutil.disk_usage(DATA).free < MIN_FREE_MB * 1024**2:
+            if not commit_upload_reservation(request, budget=STORAGE_MB * 1024**2) or shutil.disk_usage(DATA).free < MIN_FREE_MB * 1024**2:
                 raise Problem(413, 'storage_full', '整批任务与字库超过磁盘预算，请减少文件')
             # No await between the single DB transaction and publication: workers see
             # either every accepted child or none, never a partially validated batch.
@@ -921,10 +1001,10 @@ def bundle(job_id: str, request: Request):
     # Unique temporary archives prevent two browser downloads racing on one file.
     from starlette.background import BackgroundTask
     total = sum(f['size'] for f in json.loads(row['outputs']))
-    if storage_used() + total > STORAGE_MB * 1024**2 or shutil.disk_usage(DATA).free - total < MIN_FREE_MB * 1024**2:
+    if storage_used_with_uploads(force=True) + total > STORAGE_MB * 1024**2 or shutil.disk_usage(DATA).free - total < MIN_FREE_MB * 1024**2:
         raise Problem(507, 'storage_full', '打包空间不足，请逐个下载文件')
     archive = DATA / 'jobs' / job_id / f'bundle-{secrets.token_hex(8)}.zip'
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_STORED) as z:
         for f in json.loads(row['outputs']):
             z.write(DATA / 'jobs' / job_id / 'output' / f['name'], f['name'])
-    return FileResponse(archive, filename='格式工坊-转换结果.zip', background=BackgroundTask(archive.unlink, missing_ok=True))
+    return FileResponse(archive, filename='格式工坊-转换结果.zip', background=BackgroundTask(_unlink_storage_archive, archive))
