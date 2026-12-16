@@ -694,6 +694,40 @@ def _read_cad_document(path):
     return doc
 
 
+def _sanitize_cad_document(doc):
+    """Repair converter artifacts that make rendering fail entirely.
+
+    LibreDWG 0.15 exports may reference anonymous block definitions it did not
+    emit, and can omit $EXTMIN/$EXTMAX page extents; both stop ezdxf rendering
+    with hard errors. Dropped inserts and synthesized extents must be surfaced
+    to the caller for review instead of silently passing through.
+    """
+    from ezdxf.bbox import extents as bbox_extents
+    from ezdxf.entities import Insert
+    msp = doc.modelspace()
+    dropped = 0
+    for entity in list(msp):
+        if isinstance(entity, Insert) and entity.dxf.name not in doc.blocks:
+            msp.delete_entity(entity)
+            dropped += 1
+    synthesized_extents = False
+    if doc.header.get('$EXTMIN') is None or doc.header.get('$EXTMAX') is None:
+        ext = bbox_extents(msp, fast=True)
+        if ext.has_data:
+            doc.header['$EXTMIN'] = (ext.extmin.x, ext.extmin.y, ext.extmin.z)
+            doc.header['$EXTMAX'] = (ext.extmax.x, ext.extmax.y, ext.extmax.z)
+            synthesized_extents = True
+    if dropped or synthesized_extents:
+        import warnings
+        parts = []
+        if dropped:
+            parts.append(f'{dropped} 个引用缺失块定义的图元（如匿名块 A$…）')
+        if synthesized_extents:
+            parts.append('按模型内容推算的图幅范围')
+        warnings.warn('CAD 修复：已移除 ' + '、已补写 '.join(parts) + '；请对照源图复核受影响区域。', UserWarning)
+    return doc
+
+
 def _cad_svg_backend():
     from ezdxf.addons.drawing import svg
     return svg.SVGBackend()
@@ -820,7 +854,7 @@ def _cad(files,out,options):
                     _run([converter,'-o',dxf,src],timeout=dwg_timeout)
                 if not dxf.is_file():
                     raise ValueError('DWG 转换器未生成 DXF')
-            doc=_read_cad_document(dxf)
+            doc=_sanitize_cad_document(_read_cad_document(dxf))
             p=_output(out,src.stem,target)
             if target=='dxf':
                 doc.saveas(p)

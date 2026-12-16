@@ -55,25 +55,25 @@
       "verification": "Official SHA256 retrieved 2026-11-16; readonly hdiutil mount and ditto copy, no system installation"
     },
     "windows-dwg": {
-      "label": "LibreDWG 0.14 Windows x64",
+      "label": "LibreDWG 0.15 Windows x64",
       "platform": "win32",
-      "filename": "libredwg-0.14-win64.zip",
-      "urls": ["https://github.com/LibreDWG/libredwg/releases/download/0.14/libredwg-0.14-win64.zip"],
-      "sha256": "1ad7e15344d20b3426c3435b078d82fb84b35062815946b2cca9c5fc9810fea8",
-      "checksum_source": "https://api.github.com/repos/LibreDWG/libredwg/releases/tags/0.14",
+      "filename": "libredwg-0.15-win64.zip",
+      "urls": ["https://github.com/LibreDWG/libredwg/releases/download/0.15/libredwg-0.15-win64.zip"],
+      "sha256": "d1470a554df855d6adc6423e6e6dc564ff1ac64506d552c34816ce6b454e23da",
+      "checksum_source": "https://api.github.com/repos/LibreDWG/libredwg/releases/tags/0.15",
       "archive": "zip",
       "max_download_bytes": 16777216,
       "max_extract_bytes": 268435456,
       "install_dir": "runtime/dwg",
       "entrypoint": "runtime/dwg/dwg2dxf.exe",
       "license": "GPL-3.0-or-later",
-      "source": "https://github.com/LibreDWG/libredwg/releases/download/0.14/libredwg-0.14.tar.xz",
-      "source_sha256": "62ebb73b984f865960f20ed26619ea5f8789d5e3fd088fa40a2598384da81275"
+      "source": "https://github.com/LibreDWG/libredwg/releases/download/0.15/libredwg-0.15.tar.xz",
+      "source_sha256": "fa24ad4798fcb68ac3432bc6658f037a58d094bde764fa2ca32d86a25266b48d"
     }
   },
   "bundled": {
     "linux-office": {"source": "runtime/packages/manifest.json", "target": "Ubuntu 26.04 amd64; host ICU78/glibc2.43", "license": "MPL-2.0 and upstream component licenses"},
-    "linux-dwg": {"version": "0.14", "source": "https://github.com/LibreDWG/libredwg/releases/tag/0.14", "license": "GPL-3.0-or-later"},
+    "linux-dwg": {"version": "0.15", "source": "https://github.com/LibreDWG/libredwg/releases/tag/0.15", "license": "GPL-3.0-or-later"},
     "ffmpeg": {"source": "imageio-ffmpeg wheel pinned by requirements.lock", "license": "GPL-3.0-or-later; engine build flags retained by -version"},
     "noto-cjk": {"file": "packaging/NotoSansCJK-Regular.ttc", "sha256": "b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a", "source": "https://github.com/notofonts/noto-cjk", "license": "SIL Open Font License 1.1"}
   }

@@ -41,3 +41,4 @@ runtime/dwg/
 runtime/native/
 *.dmg
 *.pkg
+packaging/v140-final*/
