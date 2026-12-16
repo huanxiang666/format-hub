@@ -104,7 +104,10 @@ def main():
             raise RuntimeError(f'Frozen --help exited {help_result.returncode}\nstdout:\n{help_result.stdout}\nstderr:\n{help_result.stderr}')
         assert '--port' in help_result.stdout
         report['checks'].append({'help': help_result.stdout})
-        for filename, flag in [('ffmpeg.exe' if os.name == 'nt' else 'ffmpeg', '-version'), ('dwg/dwg2dxf.exe' if os.name == 'nt' else 'dwg2dxf', '--version')]:
+        engines=[('ffmpeg.exe' if os.name == 'nt' else 'ffmpeg', '-version')]
+        if release['platform'] != 'macos':
+            engines.append(('dwg/dwg2dxf.exe' if os.name == 'nt' else 'dwg2dxf', '--version'))
+        for filename, flag in engines:
             engine = binary.parent / 'runtime' / filename
             result = subprocess.run([str(engine), flag], cwd=temporary, env=env, capture_output=True, text=True, timeout=30, check=True)
             report['checks'].append({'engine': filename, 'version': result.stdout[:600]})

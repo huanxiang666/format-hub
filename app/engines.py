@@ -154,7 +154,7 @@ def catalog() -> list[dict]:
     add('media_convert','音视频格式转换','音视频','使用 FFmpeg 重新编码主音视频流；字幕与附件不自动保留。',MEDIA_INPUTS,media_targets,bool(_ffmpeg()),'未检测到 FFmpeg；安装 imageio-ffmpeg 或设置 FFMPEG',[target(media_targets,'mp4'),_field('crf','视频 CRF（越小质量越高）','number',23,0,51),_field('audio_bitrate','音频码率 kbps','number',192,32,512)])
     add('media_audio','提取/转换音频','音视频','提取第一条音轨并转换；无音轨会返回明确错误。',MEDIA_INPUTS,['mp3','wav','flac','ogg','m4a','aac','opus'],bool(_ffmpeg()),'未检测到 FFmpeg；安装 imageio-ffmpeg 或设置 FFMPEG',[target(['mp3','wav','flac','ogg','m4a','aac','opus'],'mp3'),_field('audio_bitrate','码率 kbps','number',192,32,512)])
     cad_ok=_has('ezdxf') and pdf_ok
-    add('cad_convert','CAD 图纸转换','CAD','DXF 模型空间导出 PNG/SVG/PDF 或规范化 DXF；三维模型为二维投影。支持上传 TTF/TTC/OTF/SHX 字体，真实字体优先，缺失字体使用内置中文替代并提示复核。DWG 另需 DWG2DXF/ODA；当前 '+('已检测 DWG 转换器。' if _dwg() else '未检测 DWG 转换器，DXF 可用。'),['dxf','dwg'],['pdf','svg','png','dxf'],cad_ok,'缺少 ezdxf 或 PyMuPDF',[target(['pdf','svg','png','dxf'],'pdf'),_field('dpi','PNG 输出分辨率（A0建议150）','number',150,72,600),_field('cad_quality','曲线精度','select','balanced',choices=['fast','balanced','high'],choice_labels={'fast':'快速','balanced':'均衡','high':'精细'})])
+    add('cad_convert','CAD 图纸转换','CAD','DXF 模型空间导出 PNG/SVG/PDF 或规范化 DXF；三维模型为二维投影。支持上传 TTF/TTC/OTF/SHX 字体，真实字体优先，缺失字体使用内置中文替代并提示复核。DWG 需可用 DWG2DXF/ODA 引擎；当前 '+('已检测 DWG 转换器。' if _dwg() else '未检测 DWG 转换器，请先另存为 DXF。'),['dxf','dwg'],['pdf','svg','png','dxf'],cad_ok,'缺少 ezdxf 或 PyMuPDF',[target(['pdf','svg','png','dxf'],'pdf'),_field('dpi','PNG 输出分辨率（A0建议150）','number',150,72,600),_field('cad_quality','曲线精度','select','balanced',choices=['fast','balanced','high'],choice_labels={'fast':'快速','balanced':'均衡','high':'精细'})])
     add('pdf_ofd','PDF 转图片型 OFD','OFD','逐页栅格化封装 OFD；保留页面尺寸，文字不再可搜索，不保留签名及表单。',['pdf'],['ofd'],pdf_ok,'缺少 PyMuPDF',[dpi,quality,password])
     add('ofd_pdf','图片型 OFD 转 PDF','OFD','仅图片型 OFD 的 ImageObject 内容；TextObject/PathObject/CompositeObject、模板、签名、复杂裁切会明确报错，避免内容丢失。',['ofd'],['pdf'],pdf_ok and pillow_ok and _has('defusedxml'),'缺少 PyMuPDF、Pillow 或 defusedxml')
     add('svg_convert','SVG 转图片/PDF','图片','仅处理自包含 SVG；外部链接、脚本、DOCTYPE 与实体一律报错。',['svg'],['png','pdf'],_has('cairosvg') and _has('defusedxml'),'缺少 CairoSVG 或 defusedxml',[target(['png','pdf'],'png'),_field('width','输出宽度 px（0=原尺寸）','number',0,0,12000)])
@@ -243,7 +243,7 @@ def _run(args,cwd=None,timeout=None):
     try:
         result=run_external([str(s) for s in args],cwd=cwd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,errors='replace',timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        raise ValueError(f'{Path(args[0]).name} 转换超过 {timeout} 秒，已终止；如需更长时间请调整 CAD 单任务时限') from exc
+        raise ValueError(f'{Path(args[0]).name} 超过 CAD 单任务时限 {timeout} 秒，已终止外部转换进程；请检查输入或调整配置后重试') from exc
     if result.returncode:
         if os.name == 'posix' and result.returncode < 0:
             signum = -result.returncode
@@ -806,7 +806,7 @@ def _cad(files,out,options):
             if src.suffix.lower()=='.dwg':
                 converter=_dwg()
                 if not converter:
-                    raise ValueError('DWG 转换需安装 DWG2DXF 或 ODAFileConverter；设置 DWG2DXF 或使用 DXF 输入')
+                    raise ValueError('当前设备未配置 DWG 解析引擎；请在授权 CAD 工作站另存为 DXF 后重新上传，校验图层、文字、HATCH和自定义对象。')
                 dxf=Path(tmp)/(src.stem+'.dxf')
                 if 'oda' in Path(converter).name.lower():
                     incoming=Path(tmp)/'in'; outgoing=Path(tmp)/'out'

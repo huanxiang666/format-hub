@@ -84,15 +84,15 @@ def main():
     licenses = runtime / 'native-licenses'
     native.mkdir(parents=True, exist_ok=True)
     licenses.mkdir(parents=True, exist_ok=True)
-    roots = [Path(run('brew', '--prefix', name)) for name in ('cairo', 'libredwg')]
-    pending = [roots[0] / 'lib/libcairo.2.dylib', roots[1] / 'bin/dwg2dxf']
+    cairo_root = Path(run('brew', '--prefix', 'cairo'))
+    pending = [cairo_root / 'lib/libcairo.2.dylib']
     copies = {}
     edges = {}
     while pending:
         source = pending.pop().resolve()
         if source in copies:
             continue
-        target = runtime / 'dwg2dxf' if source.name == 'dwg2dxf' else native / source.name
+        target = native / source.name
         if target.exists():
             raise RuntimeError(f'Native filename collision: {target}')
         shutil.copy2(source, target)
@@ -102,7 +102,7 @@ def main():
         for dependency in loads:
             if dependency.startswith(SYSTEM):
                 continue
-            resolved = resolve_dependency(source, dependency, rpaths, roots[1] / 'bin')
+            resolved = resolve_dependency(source, dependency, rpaths, cairo_root / 'lib')
             edges[source].append((dependency, resolved))
             pending.append(resolved)
     for source, target in copies.items():
@@ -111,7 +111,7 @@ def main():
             run('install_name_tool', '-id', '@loader_path/' + target.name, str(target))
         for original, dependency in edges[source]:
             name = copies[dependency].name
-            replacement = ('@executable_path/native/' if target.name == 'dwg2dxf' else '@loader_path/') + name
+            replacement = '@loader_path/' + name
             run('install_name_tool', '-change', original, replacement, str(target))
         run('codesign', '--force', '--sign', '-', str(target))
     # Preserve recipe, exact bottle/source provenance and original license files.
@@ -126,7 +126,7 @@ def main():
                 shutil.copy2(path, dest)
     audit = {'office_macho_files': audit_office(runtime / 'LibreOffice.app'),
              'native_files': [str(p.relative_to(ROOT)) for p in copies.values()],
-             'dwg_version': run(str(runtime / 'dwg2dxf'), '--version'),
+             'dwg_engine': 'not bundled; requires administrator-supplied commercial-permitted converter path',
              'signing': 'Homebrew native closure ad-hoc signed after relocation; original LibreOffice signature verified unchanged'}
     (licenses / 'macos-native-audit.json').write_text(json.dumps(audit, indent=2) + '\n')
     print(json.dumps(audit, indent=2))

@@ -153,12 +153,11 @@ def main():
             shutil.copy2(ROOT / 'packaging/windows-start.cmd', bundle / '启动格式工坊.cmd')
         else:
             office = ROOT / 'runtime/LibreOffice.app'
-            if not (office / 'Contents/MacOS/soffice').is_file() or not (ROOT / 'runtime/dwg2dxf').is_file():
-                raise RuntimeError('macOS 完整包缺少 LibreOffice 或 LibreDWG')
+            if not (office / 'Contents/MacOS/soffice').is_file():
+                raise RuntimeError('macOS 完整包缺少 LibreOffice')
             subprocess.run(['ditto', str(office), str(runtime / 'LibreOffice.app')], check=True)
             copytree(ROOT / 'runtime/native', runtime / 'native')
             copytree(ROOT / 'runtime/native-licenses', bundle / 'licenses/native')
-            shutil.copy2(ROOT / 'runtime/dwg2dxf', runtime / 'dwg2dxf')
             shutil.copy2(ROOT / 'packaging/macos-start.command', bundle / '启动格式工坊.command')
             (bundle / '启动格式工坊.command').chmod(0o755)
             # Sign only FormatHub's executable. Never re-sign upstream LibreOffice.app.
