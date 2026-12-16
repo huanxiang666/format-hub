@@ -52,11 +52,11 @@ jobs:
         run: python -m pip install -r requirements-macos.txt
       - name: Install native Cairo runtime
         if: runner.os == 'macOS'
-        timeout-minutes: 30
+        timeout-minutes: 8
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
-        run: brew install cairo
+        run: brew install --ignore-dependencies cairo
       - name: Fetch and stage pinned LibreOffice
         if: runner.os == 'macOS'
         run: |
